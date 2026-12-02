@@ -977,11 +977,7 @@ function GuardrailAlertCard({ data, guardrails }) {
   );
 }
 
-export default function LensResultCard({ data, docMeta, guardrails: propGuardrails, onOpenDocument }) {
-  if (data?.rejected || data?.rejection_details || guardrails?.status === 'BLOCKED') {
-    return <GuardrailAlertCard data={data} guardrails={guardrails} />
-  }
-
+function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpenDocument }) {
   const isDirectModDoc = data?.type === 'modified_doc' || Boolean(data?.auto_show_modified)
   const [modifyDecision, setModifyDecision] = useState(isDirectModDoc ? 'yes' : null)
   const [showCompare, setShowCompare] = useState(false)
@@ -1570,4 +1566,12 @@ export default function LensResultCard({ data, docMeta, guardrails: propGuardrai
       </div>
     </div>
   )
+}
+
+export default function LensResultCard(props) {
+  const g = props?.guardrails || props?.data?.guardrails;
+  if (props?.data?.rejected || props?.data?.rejection_details || g?.status === 'BLOCKED') {
+    return <GuardrailAlertCard data={props?.data} guardrails={g} />;
+  }
+  return <_InnerLensResultCard {...props} />;
 }
