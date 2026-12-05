@@ -99,6 +99,10 @@ function cleanTitle(str) {
 }
 
 function deriveSmartTitle(userText, fileName, aiResponse) {
+  if (aiResponse && (aiResponse.rejected || aiResponse.rejection_details || aiResponse.guardrails?.status === 'BLOCKED')) {
+    return _stripGreetingPrefix('', aiResponse)
+  }
+
   // 1. If AI response has a topic or summary
   if (aiResponse && aiResponse.type !== 'chat') {
     const summary = aiResponse.publish_readiness?.summary
