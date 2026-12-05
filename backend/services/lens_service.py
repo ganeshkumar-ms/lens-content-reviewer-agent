@@ -122,6 +122,7 @@ MODE 2: 10-DIMENSION ENTERPRISE RAG CONTENT REVIEW (type: "review")
 Trigger whenever the user submits a document/file or text draft to review:
 {
   "type": "review",
+  "review_title": "<Concise 2-4 word title describing the document's actual topic, e.g. Monthly Credit Card Statement — NEVER copy the filename or a greeting>",
   "publish_readiness": {
     "rag": "GREEN | AMBER | RED",
     "status": "READY_TO_PUBLISH | NEEDS_REVISION | CRITICAL_BLOCKERS",
@@ -809,6 +810,9 @@ def review_content(
 
     dims = _normalize_dimensions(parsed.get('dimensions'), norm_issues, score)
     parsed['dimensions'] = dims
+    if dims:
+        score = max(0, min(100, round(sum(int(d.get('score', score)) for d in dims) / len(dims))))
+        pr['score'] = score
 
     has_red_dim = any(d['rag'] == 'RED' for d in dims)
     has_amber_dim = any(d['rag'] == 'AMBER' for d in dims)
