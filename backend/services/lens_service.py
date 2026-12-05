@@ -698,7 +698,11 @@ def review_content(
         }
 
     sanitized_text = guardrail_result.get("sanitized_text", text)
-    pure_source = _clean_extracted_source(raw_document_text or sanitized_text)
+    if raw_document_text:
+        sanitized_doc = guardrail_service.inspect_and_sanitize(raw_document_text).get("sanitized_text", raw_document_text)
+    else:
+        sanitized_doc = sanitized_text
+    pure_source = _clean_extracted_source(sanitized_doc)
 
     # Step 2: Build Converse API Messages
     messages = []
