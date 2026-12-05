@@ -21,6 +21,71 @@ except ImportError:
     pass
 
 
+def _infer_content_title(raw_text: str, default_label: str = "Content Analysis") -> str:
+    """Derive a concise 2-4 word title purely from document structure & text tokens (never filename or person names)."""
+    txt = (raw_text or "").strip()
+    if not txt:
+        return default_label
+    stop = {"the", "a", "an", "and", "or", "for", "of", "to", "in", "on", "with", "by", "at", "from", "is", "are", "this", "that", "please", "immediately", "pay"}
+    person_or_id_keys = {"customer", "name", "client", "account holder", "recipient", "card", "pan", "cvv", "ssn", "aadhaar", "phone", "email", "address", "to", "from", "dear", "hello", "hi", "hey"}
+
+    # 1. Explicit Subject / Title / Re header
+    m_subj = re.search(r"(?:^|\n)\s*(?:subject|title|topic|re)\s*:\s*([^\n]{4,80})", txt, re.I)
+    if m_subj:
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9'-]*", m_subj.group(1)) if w.lower() not in stop]
+        if len(words) >= 2:
+            return " ".join(w.capitalize() for w in words[:4])
+
+    # 2. Structural heading line (non key-value, non salutation)
+    clause_candidates = []
+    field_nouns = []
+    for ln in txt.splitlines():
+        clean_ln = re.sub(r"^[#*\-\d.)\s]+", "", ln).strip()
+        if len(clean_ln) < 4:
+            continue
+        low_ln = clean_ln.lower()
+        if any(low_ln.startswith(k + ":") or low_ln.startswith(k + " ") for k in person_or_id_keys):
+            continue
+        if ":" in clean_ln:
+            lhs, rhs = clean_ln.split(":", 1)
+            lhs_words = re.findall(r"[A-Za-z]+", lhs)
+            lhs_low = " ".join(w.lower() for w in lhs_words)
+            if lhs_low and lhs_low not in person_or_id_keys:
+                # Notice-like clause before colon (e.g. "Overdue payment notice: ...")
+                if 2 <= len(lhs_words) <= 5 and len(rhs.strip().split()) >= 2 and not re.search(r"\d", rhs):
+                    clause_candidates.append(lhs_words)
+                elif 1 <= len(lhs_words) <= 3:
+                    field_nouns.extend(w for w in lhs_words if w.lower() not in {"total", "opening", "closing", "minimum", "date", "number", "id"})
+            continue
+        words = [w for w in re.findall(r"[A-Za-z]+", clean_ln) if w.lower() not in stop]
+        if 2 <= len(words) <= 8:
+            return " ".join(w.capitalize() for w in words[:4])
+
+    if clause_candidates:
+        words = [w for w in clause_candidates[0] if w.lower() not in stop]
+        if words:
+            return " ".join(w.capitalize() for w in words[:4])
+
+    if field_nouns:
+        seen = []
+        for w in field_nouns:
+            wl = w.lower()
+            if wl not in stop and wl not in [x.lower() for x in seen]:
+                seen.append(w.capitalize())
+        if len(seen) >= 2:
+            return " ".join(seen[:4])
+
+    # 3. Token frequency fallback from body text (purely algorithmic, zero domain dictionary)
+    tokens = [w for w in re.findall(r"[A-Za-z]{4,}", txt) if w.lower() not in stop and w.lower() not in person_or_id_keys]
+    uniq = []
+    for w in tokens:
+        if w.lower() not in [u.lower() for u in uniq]:
+            uniq.append(w.capitalize())
+        if len(uniq) == 3:
+            break
+    return " ".join(uniq) if len(uniq) >= 2 else default_label
+
+
 def get_bedrock_client():
     from botocore.config import Config
     return boto3.client(
@@ -126,7 +191,7 @@ MODE 2: 10-DIMENSION ENTERPRISE RAG CONTENT REVIEW (type: "review")
 Trigger whenever the user submits a document/file or text draft to review:
 {
   "type": "review",
-  "review_title": "<Concise 2-4 word title describing the document's actual topic, e.g. Monthly Credit Card Statement — NEVER copy the filename or a greeting>",
+  "review_title": "<Concise 2-4 word semantic title summarizing the actual subject matter of the content — never copy the filename, a person's name, or a greeting>",
   "publish_readiness": {
     "rag": "GREEN | AMBER | RED",
     "status": "READY_TO_PUBLISH | NEEDS_REVISION | CRITICAL_BLOCKERS",
@@ -581,7 +646,7 @@ def _rule_based_review_fallback(content: str, file_name: str = "") -> dict:
         }
     words = clean_strip.split()
     word_count = len(words)
-    title = file_name.replace('_', ' ').replace('-', ' ').title() if file_name else "Submitted Document"
+    title = _infer_content_title(clean_strip, "Content Audit")
 
     raw_issues = []
     day_matches = re.findall(r'(\d+)\s*(?:calendar\s*)?(?:business\s*)?days?', clean_strip, re.IGNORECASE)
