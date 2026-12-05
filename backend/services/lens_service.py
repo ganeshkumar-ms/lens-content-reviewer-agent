@@ -551,12 +551,12 @@ def _normalize_dimensions(raw_dims: list, issues: list, overall_score: int) -> l
             })
         else:
             if idx == 1 and has_crit:
-                rag, sc = "RED", min(54, overall_score)
+                rag, sc = "RED", max(15, min(50, overall_score))
             elif idx in (0, 2, 3, 6) and (has_warn or has_crit):
-                rag, sc = "AMBER", min(76, max(64, overall_score - 4))
+                rag, sc = "AMBER", max(45, min(75, overall_score))
             else:
-                sc = min(96, max(86, overall_score + (idx % 4)))
-                rag = "GREEN"
+                sc = max(55, min(95, overall_score))
+                rag = "GREEN" if sc >= 85 else ("RED" if sc < 60 else "AMBER")
             normalized.append({
                 "dimension": dim_name,
                 "benchmark": benchmark,
@@ -810,12 +810,21 @@ def review_content(
 
     dims = _normalize_dimensions(parsed.get('dimensions'), norm_issues, score)
     parsed['dimensions'] = dims
-    if dims:
-        score = max(0, min(100, round(sum(int(d.get('score', score)) for d in dims) / len(dims))))
-        pr['score'] = score
 
     has_red_dim = any(d['rag'] == 'RED' for d in dims)
     has_amber_dim = any(d['rag'] == 'AMBER' for d in dims)
+    red_dims = sum(1 for d in dims if d['rag'] == 'RED')
+    crit_issues = sum(1 for i in norm_issues if i.get('rag') == 'RED' or str(i.get('severity', '')).upper() == 'CRITICAL')
+    if dims:
+        avg_score = round(sum(int(d.get('score', score)) for d in dims) / len(dims))
+        if has_red_dim or crit_issues > 0:
+            score = min(avg_score, max(10, 58 - 6 * max(0, red_dims + crit_issues - 1)))
+        elif has_amber_dim:
+            score = min(avg_score, 84)
+        else:
+            score = max(85, avg_score)
+        score = max(0, min(100, score))
+        pr['score'] = score
     overall_rag = str(pr.get('rag') or '').upper()
     if overall_rag not in ('RED', 'AMBER', 'GREEN'):
         overall_rag = 'RED' if (has_red_dim or score < 60) else ('AMBER' if (has_amber_dim or score < 85) else 'GREEN')
