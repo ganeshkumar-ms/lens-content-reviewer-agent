@@ -754,7 +754,7 @@ def review_content(
             system=[{'text': LENS_SYSTEM_PROMPT}],
             inferenceConfig={
                 'maxTokens': 4096,
-                'temperature': 0.1,
+                'temperature': 0.0,
                 'topP': 0.9,
             }
         )
@@ -769,7 +769,7 @@ def review_content(
                 modelId=FALLBACK_MODEL_ID,
                 messages=messages,
                 system=[{'text': LENS_SYSTEM_PROMPT}],
-                inferenceConfig={'maxTokens': 3800, 'temperature': 0.1}
+                inferenceConfig={'maxTokens': 3800, 'temperature': 0.0}
             )
             output_text = fallback_response['output']['message']['content'][0]['text'].strip()
             json_match = re.search(r'\{[\s\S]*\}', output_text)
