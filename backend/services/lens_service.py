@@ -7,7 +7,7 @@ import re
 import random
 import html as html_lib
 from pathlib import Path
-from services import guardrail_service
+from . import guardrail_service
 
 try:
     from dotenv import load_dotenv
@@ -439,7 +439,7 @@ def _apply_fixes_to_source(source_text: str, issues: list, ai_fixed_text: str = 
 
 
 def build_fixed_document_html(title: str, fixed_text: str, issues_count: int) -> str:
-    from services import lens_export_service
+    from . import lens_export_service
 
     esc_title = html_lib.escape(title or "Modified_Document")
     parsed_blocks = lens_export_service.parse_formatted_blocks(title or "Modified_Document", fixed_text or "")
