@@ -705,10 +705,11 @@ def review_content(
         sanitized_doc = sanitized_text
     pure_source = _clean_extracted_source(sanitized_doc)
 
-    # Deterministic content-hash cache (ensures identical file uploads always return identical scores & findings)
+    # Deterministic content-hash cache (ensures identical first-turn file uploads always return identical scores & findings)
     cache_bucket = os.getenv('LENS_S3_BUCKET', '').strip()
+    has_prior_ai_turn = any(isinstance(m, dict) and m.get('role') in ('ai', 'assistant') for m in (conversation_history or []))
     cache_hash = hashlib.sha256((pure_source.strip() + '|' + str(file_name or '')).encode('utf-8')).hexdigest()
-    if cache_bucket and not conversation_history and (file_name or len(pure_source.split()) >= 18):
+    if cache_bucket and not has_prior_ai_turn and (file_name or len(pure_source.split()) >= 18):
         try:
             _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
             _obj = _s3.get_object(Bucket=cache_bucket, Key=f'cache/lens_{cache_hash}.json')
@@ -874,7 +875,7 @@ def review_content(
         "status": "REDACTED" if guardrail_result.get("has_redactions") else "PASSED",
         "pci_dss_sanitized": True
     }
-    if cache_bucket and not conversation_history and parsed.get('publish_readiness'):
+    if cache_bucket and not has_prior_ai_turn and parsed.get('publish_readiness'):
         try:
             _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
             _s3.put_object(
