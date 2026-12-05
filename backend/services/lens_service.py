@@ -1,3 +1,4 @@
+import copy
 import datetime
 import hashlib
 import uuid
@@ -9,6 +10,8 @@ import random
 import html as html_lib
 from pathlib import Path
 from . import guardrail_service
+
+_LENS_MEM_CACHE = {}
 
 try:
     from dotenv import load_dotenv
@@ -705,20 +708,33 @@ def review_content(
         sanitized_doc = sanitized_text
     pure_source = _clean_extracted_source(sanitized_doc)
 
-    # Deterministic content-hash cache (ensures identical first-turn file uploads always return identical scores & findings)
-    cache_bucket = os.getenv('LENS_S3_BUCKET', '').strip()
-    has_prior_ai_turn = any(isinstance(m, dict) and m.get('role') in ('ai', 'assistant') for m in (conversation_history or []))
-    cache_hash = hashlib.sha256((pure_source.strip() + '|' + str(file_name or '')).encode('utf-8')).hexdigest()
-    if cache_bucket and not has_prior_ai_turn and (file_name or len(pure_source.split()) >= 18):
-        try:
-            _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
-            _obj = _s3.get_object(Bucket=cache_bucket, Key=f'cache/lens_{cache_hash}.json')
-            cached = json.loads(_obj['Body'].read().decode('utf-8'))
-            if isinstance(cached, dict) and cached.get('publish_readiness'):
-                cached['trace_id'] = f"LNS-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
-                return cached
-        except Exception:
-            pass
+    # Deterministic 2-tier content-hash cache (L1 warm memory + L2 S3)
+    # Ensures identical documents always return identical scores, RAG ratings, and findings across conversations & retries.
+    cache_bucket = os.getenv('LENS_S3_BUCKET', 'lens-ui-984625844016').strip()
+    normalized_source = re.sub(r'\s+', ' ', (pure_source or '')).strip()
+    cache_hash = hashlib.sha256(normalized_source.encode('utf-8')).hexdigest()
+    is_cacheable_doc = bool(normalized_source) and (bool(file_name) or len(normalized_source.split()) >= 18)
+    if is_cacheable_doc:
+        cached = _LENS_MEM_CACHE.get(cache_hash)
+        if not cached and cache_bucket:
+            try:
+                _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
+                _obj = _s3.get_object(Bucket=cache_bucket, Key=f'cache/lens_v2_{cache_hash}.json')
+                cached = json.loads(_obj['Body'].read().decode('utf-8'))
+                if isinstance(cached, dict) and cached.get('publish_readiness'):
+                    _LENS_MEM_CACHE[cache_hash] = cached
+            except Exception as _ce:
+                if 'NoSuchKey' not in str(_ce) and '404' not in str(_ce):
+                    print(f"[LENS Cache] S3 get skipped: {_ce}")
+        if isinstance(cached, dict) and cached.get('publish_readiness'):
+            out_cached = copy.deepcopy(cached)
+            out_cached['trace_id'] = f"LNS-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+            if file_name and isinstance(out_cached.get('modified_document'), dict):
+                stem = Path(file_name).stem
+                out_cached['modified_document']['source_filename'] = file_name
+                out_cached['modified_document']['filename'] = f"fixed_{stem}.html"
+                out_cached['modified_document']['txt_filename'] = f"fixed_{stem}.txt"
+            return out_cached
 
     # Step 2: Build Converse API Messages
     messages = []
@@ -776,7 +792,6 @@ def review_content(
             inferenceConfig={
                 'maxTokens': 4096,
                 'temperature': 0.0,
-                'topP': 0.9,
             }
         )
         output_text = response['output']['message']['content'][0]['text'].strip()
@@ -875,15 +890,17 @@ def review_content(
         "status": "REDACTED" if guardrail_result.get("has_redactions") else "PASSED",
         "pci_dss_sanitized": True
     }
-    if cache_bucket and not has_prior_ai_turn and parsed.get('publish_readiness'):
-        try:
-            _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
-            _s3.put_object(
-                Bucket=cache_bucket,
-                Key=f'cache/lens_{cache_hash}.json',
-                Body=json.dumps(parsed, ensure_ascii=False).encode('utf-8'),
-                ContentType='application/json',
-            )
-        except Exception:
-            pass
+    if is_cacheable_doc and parsed.get('publish_readiness'):
+        _LENS_MEM_CACHE[cache_hash] = copy.deepcopy(parsed)
+        if cache_bucket:
+            try:
+                _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
+                _s3.put_object(
+                    Bucket=cache_bucket,
+                    Key=f'cache/lens_v2_{cache_hash}.json',
+                    Body=json.dumps(parsed, ensure_ascii=False).encode('utf-8'),
+                    ContentType='application/json',
+                )
+            except Exception as _pe:
+                print(f"[LENS Cache] S3 put failed: {_pe}")
     return parsed
