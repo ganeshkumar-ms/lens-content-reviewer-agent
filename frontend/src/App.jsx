@@ -227,7 +227,8 @@ export default function App() {
       // Upgrade any sessions with generic/uncleaned titles if not locked
       return list.map(s => {
         let t = s.title || 'New conversation'
-        if (!s.titleLocked) {
+        const _hasValidSavedTitle = s.title && !/^(?:new conversation|untitled|dear\b|hello\b|hi\b|hey\b|\d+[_-])/i.test(String(s.title).trim())
+        if (!s.titleLocked && !_hasValidSavedTitle) {
           const firstUser = (s.messages || []).find(m => m.role === 'user')
           const firstAi = (s.messages || []).find(m => m.role === 'ai')
           const st = deriveSmartTitle(firstUser?.content, firstUser?.file?.name, firstAi?.data)
