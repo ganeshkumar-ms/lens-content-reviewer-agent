@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import uuid
 import boto3
 import json
@@ -704,6 +705,20 @@ def review_content(
         sanitized_doc = sanitized_text
     pure_source = _clean_extracted_source(sanitized_doc)
 
+    # Deterministic content-hash cache (ensures identical file uploads always return identical scores & findings)
+    cache_bucket = os.getenv('LENS_S3_BUCKET', '').strip()
+    cache_hash = hashlib.sha256((pure_source.strip() + '|' + str(file_name or '')).encode('utf-8')).hexdigest()
+    if cache_bucket and not conversation_history and (file_name or len(pure_source.split()) >= 18):
+        try:
+            _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
+            _obj = _s3.get_object(Bucket=cache_bucket, Key=f'cache/lens_{cache_hash}.json')
+            cached = json.loads(_obj['Body'].read().decode('utf-8'))
+            if isinstance(cached, dict) and cached.get('publish_readiness'):
+                cached['trace_id'] = f"LNS-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+                return cached
+        except Exception:
+            pass
+
     # Step 2: Build Converse API Messages
     messages = []
     for msg in (conversation_history or [])[-4:]:
@@ -859,4 +874,15 @@ def review_content(
         "status": "REDACTED" if guardrail_result.get("has_redactions") else "PASSED",
         "pci_dss_sanitized": True
     }
+    if cache_bucket and not conversation_history and parsed.get('publish_readiness'):
+        try:
+            _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
+            _s3.put_object(
+                Bucket=cache_bucket,
+                Key=f'cache/lens_{cache_hash}.json',
+                Body=json.dumps(parsed, ensure_ascii=False).encode('utf-8'),
+                ContentType='application/json',
+            )
+        except Exception:
+            pass
     return parsed
