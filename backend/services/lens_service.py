@@ -697,8 +697,8 @@ def _rule_based_review_fallback(content: str, file_name: str = "") -> dict:
 def review_content(
     text: str,
     file_name: str = "",
-    conversation_history: list = None,
-    raw_document_text: str = None
+    conversation_history: list | None = None,
+    raw_document_text: str | None = None
 ) -> dict:
     if conversation_history is None:
         conversation_history = []
