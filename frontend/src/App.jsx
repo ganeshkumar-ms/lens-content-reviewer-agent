@@ -289,6 +289,22 @@ export default function App() {
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const [inputVal, setInputVal] = useState('')
+  const [copiedMsgId, setCopiedMsgId] = useState(null)
+
+  function handleCopyUserText(msgId, text) {
+    const clean = String(text || '').trim()
+    if (!clean) return
+    navigator.clipboard?.writeText(clean).catch(() => {})
+    setCopiedMsgId(msgId)
+    setTimeout(() => setCopiedMsgId(prev => (prev === msgId ? null : prev)), 1500)
+  }
+
+  function handleEditUserText(text) {
+    const clean = String(text || '').trim()
+    if (!clean) return
+    setInputVal(clean)
+    setTimeout(() => document.querySelector('.composer input:not([type="file"])')?.focus(), 0)
+  }
   const [selectedFile, setSelectedFile] = useState(null)
   const [loading, setLoading] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -832,7 +848,31 @@ export default function App() {
                             </div>
                           </button>
                         )}
-                        {msg.content && <p>{msg.content}</p>}
+                        {msg.content && String(msg.content).trim() && (
+                          <>
+                            <p>{msg.content}</p>
+                            <div className="userMsgActions">
+                              <button
+                                type="button"
+                                className={`userMsgActionBtn${copiedMsgId === msg.id ? ' copied' : ''}`}
+                                onClick={() => handleCopyUserText(msg.id, msg.content)}
+                                title="Copy input"
+                                aria-label="Copy input"
+                              >
+                                {copiedMsgId === msg.id ? '✓ Copied' : 'Copy'}
+                              </button>
+                              <button
+                                type="button"
+                                className="userMsgActionBtn"
+                                onClick={() => handleEditUserText(msg.content)}
+                                title="Edit input"
+                                aria-label="Edit input"
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     )
                   }
