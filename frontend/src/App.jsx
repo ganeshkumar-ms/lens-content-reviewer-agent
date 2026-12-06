@@ -407,7 +407,13 @@ export default function App() {
   }
 
   async function executeSend(textToSend, fileToSend, targetSessionId, baseMessages = null, initialTitle = null) {
-    const cleanText = (textToSend || '').trim()
+    let cleanText = (textToSend || '').trim()
+    if (/^(?:retry|try\s+again|resend|re-?run)[\s!.,?]*$/i.test(cleanText) && !fileToSend && window.__lastAgentSubmit) {
+      cleanText = window.__lastAgentSubmit.text || cleanText
+      fileToSend = window.__lastAgentSubmit.file || null
+    } else if (cleanText || fileToSend) {
+      window.__lastAgentSubmit = { text: cleanText, file: fileToSend || null }
+    }
     if (!cleanText && !fileToSend) return
 
     const currentList = baseMessages !== null ? baseMessages : messages
