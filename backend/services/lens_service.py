@@ -767,6 +767,23 @@ def review_content(
         }
 
     sanitized_text = guardrail_result.get("sanitized_text", text)
+    if not raw_document_text and not file_name:
+        from .enterprise_security import classify_user_intent
+        has_hist_doc = any(len(str(m.get('content', ''))) > 120 for m in (conversation_history or []))
+        intent_res = classify_user_intent(
+            sanitized_text,
+            agent_id='lens',
+            has_document=has_hist_doc,
+            is_followup_on_active_doc=has_hist_doc,
+        )
+        if intent_res['intent'] == 'clarify':
+            return {
+                "type": "chat",
+                "message": intent_res['clarification_message'],
+                "guardrails": guardrail_result.get("guardrails", {"status": "PASSED"}),
+            }
+        if intent_res.get('corrections'):
+            sanitized_text = f"{sanitized_text}\n(Interpreted request: {intent_res['normalized_text']})"
     if raw_document_text:
         sanitized_doc = guardrail_service.inspect_and_sanitize(raw_document_text).get("sanitized_text", raw_document_text)
     else:
