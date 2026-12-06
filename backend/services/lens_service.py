@@ -767,7 +767,7 @@ def review_content(
         }
 
     sanitized_text = guardrail_result.get("sanitized_text", text)
-    if not raw_document_text and not file_name:
+    if not file_name:
         from .enterprise_security import classify_user_intent
         has_hist_doc = any(len(str(m.get('content', ''))) > 120 for m in (conversation_history or []))
         intent_res = classify_user_intent(
