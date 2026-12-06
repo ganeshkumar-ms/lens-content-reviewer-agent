@@ -769,7 +769,7 @@ def review_content(
     sanitized_text = guardrail_result.get("sanitized_text", text)
     is_qa_followup = False
     if not file_name:
-        from .enterprise_security import classify_user_intent, build_anti_repeat_note
+        from .enterprise_security import classify_user_intent, build_anti_repeat_note, build_domain_scope_instruction
         has_hist_doc = any(
             len(str(m.get('content', ''))) > 120
             or (isinstance(m.get('content'), dict) and bool(m['content'].get('issues') or m['content'].get('publish_readiness')))
@@ -791,6 +791,8 @@ def review_content(
         is_qa_followup = (intent_res['intent'] == 'qa')
         if intent_res.get('corrections'):
             sanitized_text = f"{sanitized_text}\n(Interpreted request: {intent_res['normalized_text']})"
+        if is_qa_followup:
+            sanitized_text = f"{sanitized_text}{build_domain_scope_instruction('lens')}"
         anti_repeat = build_anti_repeat_note(conversation_history)
         if anti_repeat:
             sanitized_text = f"{sanitized_text}{anti_repeat}"
