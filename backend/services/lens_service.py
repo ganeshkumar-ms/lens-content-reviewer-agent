@@ -945,7 +945,14 @@ def review_content(
     pr = parsed.get('publish_readiness') or {}
     score = pr.get('score')
     if not isinstance(score, (int, float)):
-        score = 78
+        raw_dims = parsed.get('dimensions') or []
+        rag_pts = {'GREEN': 96, 'AMBER': 70, 'RED': 35}
+        dim_scores = [rag_pts[str(d.get('rag', '')).upper()] for d in raw_dims if isinstance(d, dict) and str(d.get('rag', '')).upper() in rag_pts]
+        if dim_scores:
+            score = round(sum(dim_scores) / len(dim_scores))
+        else:
+            iss_cnt = len(parsed.get('issues') or [])
+            score = max(25, min(96, 95 - iss_cnt * 5))
     score = max(0, min(100, int(score)))
     pr['score'] = score
 
