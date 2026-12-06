@@ -767,9 +767,14 @@ def review_content(
         }
 
     sanitized_text = guardrail_result.get("sanitized_text", text)
+    is_qa_followup = False
     if not file_name:
         from .enterprise_security import classify_user_intent, build_anti_repeat_note
-        has_hist_doc = any(len(str(m.get('content', ''))) > 120 for m in (conversation_history or []))
+        has_hist_doc = any(
+            len(str(m.get('content', ''))) > 120
+            or (isinstance(m.get('content'), dict) and bool(m['content'].get('issues') or m['content'].get('publish_readiness')))
+            for m in (conversation_history or [])
+        )
         intent_res = classify_user_intent(
             sanitized_text,
             agent_id='lens',
@@ -783,6 +788,7 @@ def review_content(
                 "message": intent_res['clarification_message'],
                 "guardrails": guardrail_result.get("guardrails", {"status": "PASSED"}),
             }
+        is_qa_followup = (intent_res['intent'] == 'qa')
         if intent_res.get('corrections'):
             sanitized_text = f"{sanitized_text}\n(Interpreted request: {intent_res['normalized_text']})"
         anti_repeat = build_anti_repeat_note(conversation_history)
@@ -827,7 +833,13 @@ def review_content(
     for msg in (conversation_history or [])[-4:]:
         content_txt = msg.get('content', '')
         if isinstance(content_txt, dict):
-            content_txt = content_txt.get('message') or content_txt.get('publish_readiness', {}).get('summary') or 'Reviewed document.'
+            pr_sum = (content_txt.get('publish_readiness') or {}).get('summary') or ''
+            iss = content_txt.get('issues') or []
+            if iss:
+                iss_lines = '; '.join(f"{i.get('dimension','')}: {i.get('problem','')}" for i in iss[:6] if isinstance(i, dict))
+                content_txt = f"{pr_sum} Issues: {iss_lines}".strip()
+            else:
+                content_txt = content_txt.get('message') or pr_sum or 'Reviewed document.'
         content_txt = str(content_txt or '').strip()
         if not content_txt or content_txt.startswith('<!doctype') or '<html' in content_txt.lower():
             continue
@@ -845,15 +857,25 @@ def review_content(
     while messages and messages[0]['role'] != 'user':
         messages.pop(0)
 
-    user_prompt = (
-        "Audit the following content across all 10 Enterprise Governance Dimensions with RAG ratings. "
-        "Tell the user specifically WHAT AND ALL HAS TO BE CHANGED: in `issues`, provide 6 to 10 distinct verbatim clauses from the document, "
-        "state what has to be changed and why, and provide the exact replacement wording (`suggested_fix`). "
-        "Also generate the complete `fixed_document_text` with all changes applied.\n"
-    )
-    if file_name:
-        user_prompt += f"Document Filename: {file_name}\n"
-    user_prompt += f"\n--- CONTENT TO REVIEW ---\n{pure_source[:18000]}\n--- END CONTENT ---\n\nReturn ONLY valid JSON matching the MODE 2 schema."
+    if is_qa_followup:
+        user_prompt = (
+            f"USER QUESTION: {sanitized_text}\n\n"
+            "Answer the user's question directly in plain conversational text (type: 'chat'). "
+            "If they are asking about changes/issues in a previously reviewed document from conversation history, "
+            "list the specific issues and recommended changes clearly. "
+            "If no document has been reviewed yet in the conversation, politely ask them to attach or paste the document first. "
+            "Return JSON: {\"type\": \"chat\", \"message\": \"...\"}"
+        )
+    else:
+        user_prompt = (
+            "Audit the following content across all 10 Enterprise Governance Dimensions with RAG ratings. "
+            "Tell the user specifically WHAT AND ALL HAS TO BE CHANGED: in `issues`, provide 6 to 10 distinct verbatim clauses from the document, "
+            "state what has to be changed and why, and provide the exact replacement wording (`suggested_fix`). "
+            "Also generate the complete `fixed_document_text` with all changes applied.\n"
+        )
+        if file_name:
+            user_prompt += f"Document Filename: {file_name}\n"
+        user_prompt += f"\n--- CONTENT TO REVIEW ---\n{pure_source[:18000]}\n--- END CONTENT ---\n\nReturn ONLY valid JSON matching the MODE 2 schema."
 
     if messages and messages[-1]['role'] == 'user':
         prev_txt = messages[-1]['content'][0]['text']
