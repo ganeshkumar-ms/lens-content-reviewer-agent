@@ -768,13 +768,14 @@ def review_content(
 
     sanitized_text = guardrail_result.get("sanitized_text", text)
     if not file_name:
-        from .enterprise_security import classify_user_intent
+        from .enterprise_security import classify_user_intent, build_anti_repeat_note
         has_hist_doc = any(len(str(m.get('content', ''))) > 120 for m in (conversation_history or []))
         intent_res = classify_user_intent(
             sanitized_text,
             agent_id='lens',
             has_document=has_hist_doc,
             is_followup_on_active_doc=has_hist_doc,
+            conversation_history=conversation_history,
         )
         if intent_res['intent'] == 'clarify':
             return {
@@ -784,6 +785,9 @@ def review_content(
             }
         if intent_res.get('corrections'):
             sanitized_text = f"{sanitized_text}\n(Interpreted request: {intent_res['normalized_text']})"
+        anti_repeat = build_anti_repeat_note(conversation_history)
+        if anti_repeat:
+            sanitized_text = f"{sanitized_text}{anti_repeat}"
     if raw_document_text:
         sanitized_doc = guardrail_service.inspect_and_sanitize(raw_document_text).get("sanitized_text", raw_document_text)
     else:
