@@ -310,7 +310,7 @@ export default function App() {
     const textEl = grp?.querySelector('.bubble.user > p')
     const bRect = bubbleEl?.getBoundingClientRect()
     const tRect = textEl?.getBoundingClientRect()
-    setEditingSize(bRect && tRect ? { width: Math.ceil(bRect.width), height: Math.ceil(tRect.height) } : null)
+    setEditingSize(bRect ? { width: bRect.width, height: tRect ? tRect.height : Math.max(22, bRect.height - 20) } : null)
     setEditingMsgId(msgId)
     setEditingText(clean)
   }
@@ -849,7 +849,7 @@ export default function App() {
                       <div key={msg.id} className="userMsgGroup">
                         <div
                           className="bubble user"
-                          style={isEditing && editingSize?.width ? { width: `${editingSize.width}px` } : undefined}
+                          style={isEditing && editingSize?.width ? { boxSizing: 'border-box', width: `${editingSize.width}px`, minWidth: `${editingSize.width}px`, maxWidth: `${editingSize.width}px` } : undefined}
                         >
                           {msg.file && (
                             <button
