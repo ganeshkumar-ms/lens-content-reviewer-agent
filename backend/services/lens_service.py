@@ -1003,9 +1003,11 @@ def review_content(
 
     trace_code = f"LNS-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
     parsed['trace_id'] = trace_code
-    parsed['guardrails'] = {
+    parsed['guardrails'] = guardrail_result.get("guardrails") or {
         "status": "REDACTED" if guardrail_result.get("has_redactions") else "PASSED",
-        "pci_dss_sanitized": True
+        "pci_dss_sanitized": True,
+        "risk_flags": [],
+        "human_review_required": False,
     }
     if is_cacheable_doc and parsed.get('publish_readiness'):
         _LENS_MEM_CACHE[cache_hash] = copy.deepcopy(parsed)
