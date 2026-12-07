@@ -1,6 +1,7 @@
 import copy
 import datetime
 import hashlib
+import time
 import uuid
 import boto3
 import json
@@ -91,7 +92,7 @@ def get_bedrock_client():
     return boto3.client(
         'bedrock-runtime',
         region_name=os.getenv('AWS_DEFAULT_REGION') or os.getenv('AWS_REGION') or 'us-east-1',
-        config=Config(read_timeout=12, connect_timeout=4, retries={'max_attempts': 0}),
+        config=Config(read_timeout=16, connect_timeout=4, retries={'max_attempts': 0}),
     )
 
 
@@ -905,6 +906,7 @@ def review_content(
 
     client = get_bedrock_client()
     parsed = None
+    t0 = time.monotonic()
 
     try:
         response = client.converse(
@@ -921,20 +923,24 @@ def review_content(
         if json_match:
             parsed = json.loads(json_match.group(0))
     except Exception as e:
-        print(f"[LENS Service] Primary model call failed ({e}). Trying fallback...")
-        try:
-            fallback_response = client.converse(
-                modelId=FALLBACK_MODEL_ID,
-                messages=messages,
-                system=[{'text': LENS_SYSTEM_PROMPT}],
-                inferenceConfig={'maxTokens': 3800, 'temperature': 0.0}
-            )
-            output_text = fallback_response['output']['message']['content'][0]['text'].strip()
-            json_match = re.search(r'\{[\s\S]*\}', output_text)
-            if json_match:
-                parsed = json.loads(json_match.group(0))
-        except Exception as e2:
-            print(f"[LENS Service] Fallback call also failed ({e2}).")
+        elapsed = time.monotonic() - t0
+        if elapsed < 12.0:
+            print(f"[LENS Service] Primary model call failed ({e}). Trying fallback...")
+            try:
+                fallback_response = client.converse(
+                    modelId=FALLBACK_MODEL_ID,
+                    messages=messages,
+                    system=[{'text': LENS_SYSTEM_PROMPT}],
+                    inferenceConfig={'maxTokens': 3800, 'temperature': 0.0}
+                )
+                output_text = fallback_response['output']['message']['content'][0]['text'].strip()
+                json_match = re.search(r'\{[\s\S]*\}', output_text)
+                if json_match:
+                    parsed = json.loads(json_match.group(0))
+            except Exception as e2:
+                print(f"[LENS Service] Fallback call also failed ({e2}).")
+        else:
+            print(f"[LENS Service] Primary timed out after {elapsed:.1f}s; skipping slow fallback to stay within gateway budget.")
 
     if parsed and parsed.get('type') == 'chat' and not file_name:
         return parsed
