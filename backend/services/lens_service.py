@@ -173,7 +173,7 @@ Produce `fixed_document_text`: a complete, genuinely publication-ready, end-to-e
 1. CONSISTENT TONE END-TO-END (ZERO CONTRADICTIONS): Fix tone across the ENTIRE document—Subject line, opening, body, consequences, and closing. Never leave harsh, blaming, accusatory, or self-focused sentences (e.g. "FINAL DEMAND", "final notice", "We will not accept excuses, delays, or partial promises", "Your credibility as a borrower is at stake", "entirely your own doing", "cost us time and resources") alongside supportive phrasing ("we are here to assist you").
 2. CONSTRUCTIVE HELP & CALM CONSEQUENCES: Replace harsh ultimatums and threat lists ("severely damaging your credit score for years", "Do not mistake our patience for weakness") with a calm, transparent explanation of potential consequences (additional charges, credit score impact, or further recovery steps) AND offer real, respectful help options (e.g. discussing repayment arrangements, instalments, or reaching out early to work together).
 3. ZERO UNFILLED PLACEHOLDERS: NEVER invent bracketed placeholders like [portal link], [branch address], [support contact information], [phone number], or [email] that do not exist in the input. Keep natural wording from the source (e.g. "via our payment portal or at your nearest branch", "reply to this email").
-4. ZERO REPETITION & 100% FACTUAL/TABLE FIDELITY: Eliminate duplicated lines or repeated phrases ("resolve this matter" repeated 3x, repeated headings). Preserve every original fact, date, reference number, account number, monetary figure, and table row verbatim, and keep the input's exact structure and format (e.g. letter/email headers, table, closing) without adding "Page 1" / "Page 2" labels.
+4. ZERO REPETITION & 100% FACTUAL/TABLE FIDELITY: Eliminate duplicated lines or repeated phrases ("resolve this matter" repeated 3x, repeated headings). Preserve every original fact, date, reference number, account number, monetary figure, and table row verbatim, and keep the input's exact structure and format (e.g. letter/email headers, table, closing) without adding "Page 1" / "Page 2" labels. NEVER shift a date to a different month (e.g. never change February to January if a date like 31 February is invalid — keep the source month/date flagged for verification). NEVER put editorial meta-instructions (e.g. "Add headings such as...", "Include...") inside `fixed_document_text` or `suggested_fix` — write only real publication-ready document text.
 
 === ZERO EMOJIS RULE ===
 - NEVER output emojis anywhere in your JSON values.
@@ -493,12 +493,16 @@ def _apply_fixes_to_source(source_text: str, issues: list, ai_fixed_text: str = 
                 continue
             exc = str(iss.get('excerpt') or '').strip().strip('"').strip("'")
             fix = str(iss.get('suggested_fix') or '').strip().strip('"').strip("'")
-            if exc and fix and len(exc) >= 6:
-                if exc in working:
-                    working = working.replace(exc, fix, 1)
-                else:
-                    flex_pat = re.sub(r'\\\s+', r'\\s+', re.escape(exc))
-                    working = re.sub(flex_pat, lambda _m, r=fix: r, working, count=1)
+            if not exc or not fix or len(exc) < 6:
+                continue
+            # Never replace document text with an editorial meta-instruction
+            if re.match(r'^(?:add|include|insert|ensure|organize|provide|clarify|specify|verify|remove)\b', fix, re.I):
+                continue
+            if exc in working:
+                working = working.replace(exc, fix, 1)
+            else:
+                flex_pat = re.sub(r'\\\s+', r'\\s+', re.escape(exc))
+                working = re.sub(flex_pat, lambda _m, r=fix: r, working, count=1)
 
     # Remove accidental consecutive duplicate non-empty lines
     cleaned_lines = []

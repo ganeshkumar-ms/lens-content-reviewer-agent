@@ -457,7 +457,7 @@ function synthesizeFixedText(data, docMeta, issues) {
     issues.forEach(item => {
       const exc = (item.excerpt || '').trim().replace(/^["']|["']$/g, '')
       const fix = (item.suggested_fix || '').trim()
-      if (exc && fix && exc.length >= 4 && baseText.includes(exc)) {
+      if (exc && fix && exc.length >= 4 && !/^(?:add|include|insert|ensure|organize|provide|clarify|specify|verify|remove)\b/i.test(fix) && baseText.includes(exc)) {
         baseText = baseText.replace(exc, fix)
       }
     })
