@@ -757,7 +757,7 @@ def review_content(
             }
 
     # Step 1: Enterprise Guardrails Inspection
-    guardrail_result = guardrail_service.inspect_and_sanitize(text)
+    guardrail_result = guardrail_service.inspect_and_sanitize(text, is_document=bool(file_name))
     if guardrail_result.get('blocked'):
         trace_code = f"LNS-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
         return {
@@ -799,7 +799,7 @@ def review_content(
         if anti_repeat:
             sanitized_text = f"{sanitized_text}{anti_repeat}"
     if raw_document_text:
-        sanitized_doc = guardrail_service.inspect_and_sanitize(raw_document_text).get("sanitized_text", raw_document_text)
+        sanitized_doc = guardrail_service.inspect_and_sanitize(raw_document_text, is_document=True).get("sanitized_text", raw_document_text)
     else:
         sanitized_doc = sanitized_text
     pure_source = _clean_extracted_source(sanitized_doc)
