@@ -673,7 +673,9 @@ def _rule_based_review_fallback(content: str, file_name: str = "") -> dict:
         })
 
     issues = _extract_document_specific_changes(clean_strip, raw_issues)
-    score = 54 if any(i["rag"] == "RED" for i in issues) else 76
+    red_cnt = sum(1 for i in issues if i.get("rag") == "RED" or i.get("severity") == "CRITICAL")
+    amber_cnt = sum(1 for i in issues if i.get("rag") != "RED" and i.get("severity") != "CRITICAL")
+    score = max(20, min(100, 100 - (red_cnt * 16) - (amber_cnt * 7)))
     overall_rag = "RED" if score < 60 else ("GREEN" if score >= 85 else "AMBER")
     status = "READY_TO_PUBLISH" if overall_rag == "GREEN" else ("CRITICAL_BLOCKERS" if overall_rag == "RED" else "NEEDS_REVISION")
     dims = _normalize_dimensions([], issues, score)
@@ -731,7 +733,10 @@ def review_content(
                 mod_doc = c.get('modified_document') or {}
                 fixed_txt = mod_doc.get('fixed_text') or c.get('fixed_document_text') or ''
                 if fixed_txt:
-                    prior_score = int((c.get("publish_readiness") or {}).get("score") or 75)
+                    prior_issues = c.get("issues") or []
+                    p_red = sum(1 for i in prior_issues if str(i.get("rag", "")).upper() == "RED" or str(i.get("severity", "")).upper() == "CRITICAL")
+                    p_amb = max(0, len(prior_issues) - p_red)
+                    prior_score = int((c.get("publish_readiness") or {}).get("score") or max(20, min(100, 100 - p_red * 16 - p_amb * 7)))
                     fixed_score = min(99, max(88, prior_score + min(24, len(c.get("issues") or []) * 4)))
                     return {
                         "type": "modified_doc",
