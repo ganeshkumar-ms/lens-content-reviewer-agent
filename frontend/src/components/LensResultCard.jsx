@@ -406,14 +406,15 @@ function normalizeEnterpriseDimensions(rawDimensions, issues, overallScore) {
           (rawAction && i.suggested_fix && rawAction.toLowerCase() === i.suggested_fix.toLowerCase())
       )
 
+      const redCount = relatedIssues.filter(i => i.rag === 'RED' || i.severity === 'CRITICAL').length
+      const amberCount = relatedIssues.length - redCount
+      const derivedDimScore = Math.max(20, Math.min(100, 100 - (redCount * 24) - (amberCount * 12)))
       const score =
         typeof matchedRaw.score === 'number'
           ? matchedRaw.score
-          : hasRedIssue
-          ? 52
-          : hasAmberIssue
-          ? 74
-          : Math.min(96, Math.max(86, overallScore + (idx % 4)))
+          : relatedIssues.length > 0
+          ? derivedDimScore
+          : Math.min(100, Math.max(85, overallScore))
       const rag = String(
         matchedRaw.rag || (score >= 85 ? 'GREEN' : score < 60 ? 'RED' : 'AMBER')
       ).toUpperCase()
@@ -429,11 +430,11 @@ function normalizeEnterpriseDimensions(rawDimensions, issues, overallScore) {
     }
 
     const rag = hasRedIssue ? 'RED' : hasAmberIssue ? 'AMBER' : 'GREEN'
-    const score = hasRedIssue
-      ? Math.max(44, overallScore - 20)
-      : hasAmberIssue
-      ? Math.max(66, overallScore - 8)
-      : Math.min(96, Math.max(86, overallScore + (idx % 5)))
+    const redCount = relatedIssues.filter(i => i.rag === 'RED' || i.severity === 'CRITICAL').length
+    const amberCount = relatedIssues.length - redCount
+    const score = relatedIssues.length > 0
+      ? Math.max(20, Math.min(100, 100 - (redCount * 24) - (amberCount * 12)))
+      : Math.min(100, Math.max(85, overallScore))
 
     return {
       dimension: spec.dimension,
@@ -1034,7 +1035,10 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
 
   const pr = data.publish_readiness || {}
   const issues = deduplicateAndEnrichIssues(data.issues, data, docMeta)
-  const score = typeof pr.score === 'number' ? pr.score : 82
+  const redIssueCount = issues.filter(i => i.rag === 'RED' || i.severity === 'CRITICAL').length
+  const amberIssueCount = Math.max(0, issues.length - redIssueCount)
+  const computedFallbackScore = Math.max(20, Math.min(100, 100 - (redIssueCount * 16) - (amberIssueCount * 7)))
+  const score = typeof pr.score === 'number' ? pr.score : computedFallbackScore
   const dimensions = normalizeEnterpriseDimensions(data.dimensions, issues, score)
 
   const ragCounts = dimensions.reduce(
