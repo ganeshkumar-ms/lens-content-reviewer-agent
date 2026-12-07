@@ -484,7 +484,7 @@ def _apply_fixes_to_source(source_text: str, issues: list, ai_fixed_text: str = 
     base = (source_text or '').strip()
     ai_fixed = (ai_fixed_text or '').strip()
 
-    if ai_fixed and len(ai_fixed) >= max(80, int(len(base) * 0.65)):
+    if ai_fixed and len(ai_fixed) >= min(len(base), max(60, int(len(base) * 0.35))):
         working = ai_fixed
     else:
         working = base
