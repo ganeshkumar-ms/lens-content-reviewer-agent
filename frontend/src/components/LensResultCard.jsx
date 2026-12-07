@@ -177,15 +177,15 @@ function deduplicateAndEnrichIssues(rawIssues, data, docMeta) {
   const combined = Array.isArray(rawIssues) ? [...rawIssues] : []
   const sourceText = resolveSourceText(data, docMeta)
 
-  // Supplement with concrete document-specific changes from the uploaded document
-  if (sourceText && combined.length < 6) {
+  // Supplement with concrete document-specific changes only when fewer than 3 real issues exist
+  if (sourceText && combined.length < 3) {
     const clean = String(sourceText)
       .replace(/\(cid:127\)/g, '•')
       .replace(/\[Page \d+ of \d+\]/gi, '')
       .trim()
 
     const rawSentences = clean
-      .split(/(?<=[.!?])\s+|\n+/)
+      .split(/(?<!\bRs)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bNo)(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<=[.!?])\s+|\n+/)
       .map(s => s.replace(/\s+/g, ' ').trim())
       .filter(s => s.length >= 26 && !/^[A-Z0-9\s\-_.:]{4,45}$/.test(s))
 
@@ -447,6 +447,10 @@ function normalizeEnterpriseDimensions(rawDimensions, issues, overallScore) {
 }
 
 function synthesizeFixedText(data, docMeta, issues) {
+  const backendFixed = (data?.modified_document?.fixed_text || data?.fixed_document_text || '').trim()
+  if (backendFixed) {
+    return backendFixed.replace(/\(cid:127\)/g, '•')
+  }
   let baseText = resolveSourceText(data, docMeta)
   if (baseText) {
     baseText = String(baseText).replace(/\(cid:127\)/g, '•')
