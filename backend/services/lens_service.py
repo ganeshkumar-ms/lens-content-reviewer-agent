@@ -315,9 +315,12 @@ def _extract_document_specific_changes(source_text: str, existing_issues: list) 
     if not clean:
         return _deduplicate_issues(combined)
 
+    if len(existing_issues or []) >= 3:
+        return _deduplicate_issues(combined)
+
     raw_sentences = [
         re.sub(r'\s+', ' ', s).strip()
-        for s in re.split(r'(?<=[.!?])\s+|\n+', clean)
+        for s in re.split(r'(?<!\bRs)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bNo)(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<=[.!?])\s+|\n+', clean)
         if len(re.sub(r'\s+', ' ', s).strip()) >= 28
     ]
 
@@ -485,14 +488,17 @@ def _apply_fixes_to_source(source_text: str, issues: list, ai_fixed_text: str = 
         working = ai_fixed
     else:
         working = base
-
-    for iss in (issues or []):
-        if not isinstance(iss, dict):
-            continue
-        exc = str(iss.get('excerpt') or '').strip().strip('"').strip("'")
-        fix = str(iss.get('suggested_fix') or '').strip().strip('"').strip("'")
-        if exc and fix and len(exc) >= 6 and exc in working:
-            working = working.replace(exc, fix, 1)
+        for iss in (issues or []):
+            if not isinstance(iss, dict):
+                continue
+            exc = str(iss.get('excerpt') or '').strip().strip('"').strip("'")
+            fix = str(iss.get('suggested_fix') or '').strip().strip('"').strip("'")
+            if exc and fix and len(exc) >= 6:
+                if exc in working:
+                    working = working.replace(exc, fix, 1)
+                else:
+                    flex_pat = re.sub(r'\\\s+', r'\\s+', re.escape(exc))
+                    working = re.sub(flex_pat, lambda _m, r=fix: r, working, count=1)
 
     # Remove accidental consecutive duplicate non-empty lines
     cleaned_lines = []
