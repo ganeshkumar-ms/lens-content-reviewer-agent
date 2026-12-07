@@ -285,7 +285,7 @@ def _match_quick_conversational(user_text: str, conversation_history: list):
 
 
 def _clean_extracted_source(raw_text: str) -> str:
-    cleaned = raw_text or ''
+    cleaned = re.sub(r'</?\s*untrusted_document_data\b[^>]*>\s*', '', raw_text or '', flags=re.IGNORECASE)
     if '==================== DOCUMENT CONTENT ====================\n' in cleaned:
         try:
             cleaned = cleaned.split('==================== DOCUMENT CONTENT ====================\n', 1)[1]
