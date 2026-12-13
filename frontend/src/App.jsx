@@ -1083,7 +1083,7 @@ export default function App() {
                       </svg>
                     </button>
                     <input
-                      placeholder="Message LENS or paste draft to audit..."
+                      placeholder="Message LENS or attach a document to audit..."
                       value={inputVal}
                       onChange={e => setInputVal(e.target.value)}
                       disabled={loading}
