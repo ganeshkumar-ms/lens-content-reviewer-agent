@@ -877,7 +877,7 @@ export default function App() {
                     </div>
                     <b style={{ display: 'block', color: '#fff', fontSize: '18px' }}>Start a new 10-dimension audit with LENS</b>
                     <p style={{ fontSize: '14.5px', lineHeight: '1.65', marginTop: '10px', marginBottom: 0 }}>
-                      Upload a draft policy, notice, or communication — or paste your text below — to score all 10 RAG governance dimensions, pinpoint exact clause fixes, and generate a ready-to-publish document.
+                      Upload a draft policy, notice, or communication to score all 10 RAG governance dimensions, pinpoint exact clause fixes, and generate a ready-to-publish document.
                     </p>
                   </div>
                 )}
