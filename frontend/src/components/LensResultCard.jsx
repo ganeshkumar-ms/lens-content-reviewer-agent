@@ -1,3 +1,4 @@
+import { ResultErrorBoundary } from './ErrorBoundary.jsx'
 import { useState, useEffect, useRef } from 'react'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 
@@ -1613,10 +1614,18 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
   )
 }
 
-export default function LensResultCard(props) {
+function _SafeWrapped_LensResultCard(props) {
   const g = props?.guardrails || props?.data?.guardrails || props?.data?.guardrail_details?.guardrails;
   if (props?.data?.rejected || props?.data?.rejection_details || props?.data?.guardrail_status === 'BLOCKED' || props?.data?.guardrail_details?.blocked || g?.status === 'BLOCKED') {
     return <GuardrailAlertCard data={props?.data} guardrails={g} />;
   }
   return <_InnerLensResultCard {...props} />;
+}
+
+export default function LensResultCard(props) {
+  return (
+    <ResultErrorBoundary data={props?.data || props?.result}>
+      <_SafeWrapped_LensResultCard {...props} />
+    </ResultErrorBoundary>
+  )
 }
