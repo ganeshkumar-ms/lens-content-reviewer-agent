@@ -232,27 +232,35 @@ async def review(
 
     if result.get('modified_document'):
         mod = result['modified_document']
-        fixed_html = mod.get('fixed_html') or ''
-        fixed_txt = mod.get('fixed_text') or ''
-        base_id = stored_name or uuid.uuid4().hex[:8]
-        orig_ext = Path(file_name).suffix.lower() if file_name else '.txt'
+        rem_txt = result.get('remediated_document_text') or mod.get('remediated_content') or ''
+        rem_id = uuid.uuid4().hex[:8]
+        orig_ext = Path(file_name).suffix.lower() if file_name else (mod.get('original_ext') or '.txt')
         if not orig_ext:
             orig_ext = '.txt'
-        orig_stem = Path(file_name).stem if file_name else Path(base_id).stem
-        out_name = f"fixed_{Path(base_id).stem}{orig_ext}"
+        if orig_ext == '.doc':
+            orig_ext = '.docx'
+        orig_stem = Path(file_name).stem if file_name else 'Document'
+        orig_stem = re.sub(r'_(?:Remediated|Fixed|Redesigned)$', '', orig_stem, flags=re.IGNORECASE).strip() or 'Document'
+        display_out = f"{orig_stem}_Remediated{orig_ext}"
+        out_name = f"{rem_id}_{display_out}"
         try:
             out_path = UPLOADS_DIR / out_name
             if orig_ext == '.pdf':
-                out_path.write_bytes(_build_pdf_bytes_simple(f"{orig_stem} (Fixed)", fixed_txt))
+                out_path.write_bytes(_build_pdf_bytes_simple(f"{orig_stem} (Remediated)", rem_txt))
             elif orig_ext == '.docx':
-                out_path.write_bytes(_build_docx_bytes_simple(f"{orig_stem} (Fixed)", fixed_txt))
+                out_path.write_bytes(_build_docx_bytes_simple(f"{orig_stem} (Remediated)", rem_txt))
             elif orig_ext in ('.html', '.htm'):
-                out_path.write_text(fixed_html or f"<html><body><pre>{fixed_txt}</pre></body></html>", encoding='utf-8')
+                html_str = mod.get('remediated_content') if '<html' in str(mod.get('remediated_content', '')).lower() else lens_service.build_fixed_document_html(orig_stem, rem_txt, len(result.get('issues') or []))
+                out_path.write_text(html_str, encoding='utf-8')
+            elif orig_ext == '.rtf':
+                rtf_str = mod.get('remediated_content') if str(mod.get('remediated_content', '')).startswith('{\\rtf') else lens_service._build_rtf_from_text(rem_txt)
+                out_path.write_text(rtf_str, encoding='utf-8')
             else:
-                out_path.write_text(fixed_txt, encoding='utf-8')
+                out_path.write_text(rem_txt, encoding='utf-8')
             q = quote(out_name)
-            mod['filename'] = f"{orig_stem}_Fixed{orig_ext}"
+            mod['filename'] = display_out
             mod['original_ext'] = orig_ext
+            mod['format'] = orig_ext.lstrip('.')
             mod['download_url'] = f"/api/document/{q}"
             mod['view_url'] = f"/api/document/{q}/view"
         except Exception:

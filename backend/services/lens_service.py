@@ -518,6 +518,51 @@ def _apply_fixes_to_source(source_text: str, issues: list, ai_fixed_text: str = 
     return '\n'.join(cleaned_lines)
 
 
+def _resolve_remediated_target(file_name: str) -> tuple[str, str]:
+    raw_name = (file_name or '').strip()
+    ext = Path(raw_name).suffix.lower() if raw_name else '.txt'
+    if not ext:
+        ext = '.txt'
+    if ext == '.doc':
+        ext = '.docx'
+    stem = Path(raw_name).stem if raw_name else 'Document'
+    stem = re.sub(r'_(?:Remediated|Fixed|Redesigned)$', '', stem, flags=re.IGNORECASE).strip() or 'Document'
+    return stem, ext
+
+
+def _build_rtf_from_text(text: str) -> str:
+    clean = (text or '').replace('\r\n', '\n')
+    escaped = (
+        clean.replace('\\', '\\\\')
+        .replace('{', '\\{')
+        .replace('}', '\\}')
+    )
+    paras = ['\\pard\\sa180 ' + ln + '\\par' for ln in escaped.split('\n')]
+    return '{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\f0\\fs22\n' + '\n'.join(paras) + '\n}'
+
+
+def _build_single_remediated_doc(file_name: str, remediated_txt: str, issues_count: int) -> dict:
+    stem, orig_ext = _resolve_remediated_target(file_name)
+    out_filename = f"{stem}_Remediated{orig_ext}"
+    if orig_ext in ('.html', '.htm'):
+        content = build_fixed_document_html(file_name or stem, remediated_txt, issues_count)
+    elif orig_ext == '.md':
+        content = remediated_txt
+    elif orig_ext == '.rtf':
+        from . import lens_export_service
+        content = _build_rtf_from_text(lens_export_service._strip_md_inline(remediated_txt))
+    else:
+        from . import lens_export_service
+        content = lens_export_service._strip_md_inline(remediated_txt)
+    return {
+        "source_filename": file_name or "Submitted_Content.txt",
+        "filename": out_filename,
+        "original_ext": orig_ext,
+        "format": orig_ext.lstrip('.'),
+        "remediated_content": content,
+    }
+
+
 def build_fixed_document_html(title: str, fixed_text: str, issues_count: int) -> str:
     from . import lens_export_service
 
@@ -697,13 +742,8 @@ def _rule_based_review_fallback(content: str, file_name: str = "") -> dict:
             "suggestions_count": sum(1 for d in dims if d.get('rag') == 'GREEN')
         },
         "issues": issues,
-        "fixed_document_text": fixed_txt,
-        "modified_document": {
-            "filename": f"fixed_{Path(file_name or 'document').stem}.html",
-            "txt_filename": f"fixed_{Path(file_name or 'document').stem}.txt",
-            "fixed_text": fixed_txt,
-            "fixed_html": build_fixed_document_html(file_name or "Document", fixed_txt, len(issues))
-        }
+        "remediated_document_text": fixed_txt,
+        "modified_document": _build_single_remediated_doc(file_name or "Document.txt", fixed_txt, len(issues))
     }
 
 
@@ -720,7 +760,8 @@ def review_content(
 
     if not file_name and cleaned_input in {
         'yes', 'y', 'yeah', 'yep', 'sure', 'ok', 'okay', 'yes modify', 'modify',
-        'fix', 'fix it', 'create fixed doc', 'generate fixed doc', 'yes please', 'apply fixes'
+        'fix', 'fix it', 'remediate', 'remediate it', 'create remediated doc', 'generate remediated doc',
+        'create fixed doc', 'generate fixed doc', 'yes please', 'apply fixes'
     }:
         for msg in reversed(conversation_history):
             c = msg.get('data') or msg.get('content')
@@ -729,10 +770,11 @@ def review_content(
                     c = json.loads(c)
                 except Exception:
                     pass
-            if isinstance(c, dict) and (c.get('type') in ('review', 'modified_doc') or c.get('modified_document') or c.get('fixed_document_text')):
+            if isinstance(c, dict) and (c.get('type') in ('review', 'modified_doc') or c.get('modified_document') or c.get('remediated_document_text') or c.get('fixed_document_text')):
                 mod_doc = c.get('modified_document') or {}
-                fixed_txt = mod_doc.get('fixed_text') or c.get('fixed_document_text') or ''
+                fixed_txt = c.get('remediated_document_text') or mod_doc.get('remediated_content') or mod_doc.get('fixed_text') or c.get('fixed_document_text') or ''
                 if fixed_txt:
+                    src_fname = mod_doc.get('source_filename') or ((c.get('document_metadata') or {}).get('filename')) or 'Document.txt'
                     prior_issues = c.get("issues") or []
                     p_red = sum(1 for i in prior_issues if str(i.get("rag", "")).upper() == "RED" or str(i.get("severity", "")).upper() == "CRITICAL")
                     p_amb = max(0, len(prior_issues) - p_red)
@@ -745,17 +787,12 @@ def review_content(
                             "rag": "GREEN",
                             "status": "READY_TO_PUBLISH",
                             "score": fixed_score,
-                            "summary": "All required changes across all 10 governance dimensions have been applied. Your fixed document is ready for download below."
+                            "summary": "All required changes across all 10 governance dimensions have been applied. Your remediated document is ready for download below."
                         },
                         "dimensions": c.get("dimensions") or [],
                         "issues": c.get("issues") or [],
-                        "fixed_document_text": fixed_txt,
-                        "modified_document": mod_doc if mod_doc.get("fixed_html") else {
-                            "filename": mod_doc.get("filename") or "fixed_document.html",
-                            "txt_filename": mod_doc.get("txt_filename") or "fixed_document.txt",
-                            "fixed_text": fixed_txt,
-                            "fixed_html": build_fixed_document_html("Modified_Document", fixed_txt, len(c.get("issues") or []))
-                        }
+                        "remediated_document_text": fixed_txt,
+                        "modified_document": mod_doc if mod_doc.get("remediated_content") else _build_single_remediated_doc(src_fname, fixed_txt, len(c.get("issues") or []))
                     }
 
     if not file_name and cleaned_input in {'no', 'n', 'nope', 'no thanks', 'keep original'}:
@@ -823,15 +860,16 @@ def review_content(
     # Deterministic 2-tier content-hash cache (L1 warm memory + L2 S3)
     # Ensures identical documents always return identical scores, RAG ratings, and findings across conversations & retries.
     cache_bucket = os.getenv('LENS_S3_BUCKET', 'lens-ui-984625844016').strip()
+    _, _target_ext = _resolve_remediated_target(file_name)
     normalized_source = re.sub(r'\s+', ' ', (pure_source or '')).strip()
-    cache_hash = hashlib.sha256(normalized_source.encode('utf-8')).hexdigest()
+    cache_hash = hashlib.sha256(f"{_target_ext}::{normalized_source}".encode('utf-8')).hexdigest()
     is_cacheable_doc = bool(normalized_source) and (bool(file_name) or len(normalized_source.split()) >= 18)
     if is_cacheable_doc:
         cached = _LENS_MEM_CACHE.get(cache_hash)
         if not cached and cache_bucket:
             try:
                 _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
-                _obj = _s3.get_object(Bucket=cache_bucket, Key=f'cache/lens_v2_{cache_hash}.json')
+                _obj = _s3.get_object(Bucket=cache_bucket, Key=f'cache/lens_v3_{cache_hash}.json')
                 cached = json.loads(_obj['Body'].read().decode('utf-8'))
                 if isinstance(cached, dict) and cached.get('publish_readiness'):
                     _LENS_MEM_CACHE[cache_hash] = cached
@@ -841,11 +879,9 @@ def review_content(
         if isinstance(cached, dict) and cached.get('publish_readiness'):
             out_cached = copy.deepcopy(cached)
             out_cached['trace_id'] = f"LNS-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
-            if file_name and isinstance(out_cached.get('modified_document'), dict):
-                stem = Path(file_name).stem
-                out_cached['modified_document']['source_filename'] = file_name
-                out_cached['modified_document']['filename'] = f"fixed_{stem}.html"
-                out_cached['modified_document']['txt_filename'] = f"fixed_{stem}.txt"
+            if file_name:
+                rem_txt = out_cached.get('remediated_document_text') or ''
+                out_cached['modified_document'] = _build_single_remediated_doc(file_name, rem_txt, len(out_cached.get('issues') or []))
             return out_cached
 
     # Step 2: Build Converse API Messages
@@ -1013,16 +1049,10 @@ def review_content(
         "suggestions_count": sum(1 for d in dims if d['rag'] == 'GREEN')
     }
 
-    fixed_txt = _apply_fixes_to_source(pure_source, norm_issues, parsed.get('fixed_document_text', ''))
-    parsed['fixed_document_text'] = fixed_txt
-    stem = Path(file_name or 'document').stem
-    parsed['modified_document'] = {
-        "source_filename": file_name or "Submitted_Content.txt",
-        "filename": f"fixed_{stem}.html",
-        "txt_filename": f"fixed_{stem}.txt",
-        "fixed_text": fixed_txt,
-        "fixed_html": build_fixed_document_html(file_name or "Submitted_Document", fixed_txt, len(norm_issues))
-    }
+    fixed_txt = _apply_fixes_to_source(pure_source, norm_issues, parsed.get('remediated_document_text') or parsed.get('fixed_document_text', ''))
+    parsed.pop('fixed_document_text', None)
+    parsed['remediated_document_text'] = fixed_txt
+    parsed['modified_document'] = _build_single_remediated_doc(file_name or "Submitted_Content.txt", fixed_txt, len(norm_issues))
 
     trace_code = f"LNS-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
     parsed['trace_id'] = trace_code
@@ -1039,7 +1069,7 @@ def review_content(
                 _s3 = boto3.client('s3', region_name=os.getenv('AWS_DEFAULT_REGION', 'us-east-1'))
                 _s3.put_object(
                     Bucket=cache_bucket,
-                    Key=f'cache/lens_v2_{cache_hash}.json',
+                    Key=f'cache/lens_v3_{cache_hash}.json',
                     Body=json.dumps(parsed, ensure_ascii=False).encode('utf-8'),
                     ContentType='application/json',
                 )

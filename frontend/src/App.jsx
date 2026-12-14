@@ -1023,7 +1023,7 @@ export default function App() {
                         onOpenDocument={meta =>
                           openDocument({
                             docMeta: meta,
-                            file: { name: meta?.filename || 'Fixed_Document.html' }
+                            file: { name: meta?.filename || 'Document_Remediated.txt' }
                           })
                         }
                       />

@@ -498,18 +498,22 @@ class TestLensEnterpriseSuite(unittest.TestCase):
 
     def test_lens_correction_accuracy_preserves_facts(self):
         res = self._invoke_with_mocked_or_fallback_success()
-        fixed = res["fixed_document_text"]
-        self.assertNotIn("We will not accept excuses", fixed)
-        self.assertIn("18,500.00", fixed)
-        self.assertIn("30 November 2026", fixed)
+        rem = res["remediated_document_text"]
+        self.assertNotIn("We will not accept excuses", rem)
+        self.assertIn("18,500.00", rem)
+        self.assertIn("30 November 2026", rem)
 
-    def test_lens_fixed_document_integrity(self):
+    def test_lens_remediated_document_integrity(self):
         res = self._invoke_with_mocked_or_fallback_success()
         mod = res.get("modified_document", {})
-        self.assertIn("fixed_html", mod)
-        self.assertIn("fixed_text", mod)
-        self.assertNotIn("[portal link]", mod["fixed_text"].lower())
-        self.assertNotIn("<script>", mod["fixed_html"].lower())
+        self.assertEqual(mod.get("filename"), "Collection_Draft_Remediated.txt")
+        self.assertEqual(mod.get("original_ext"), ".txt")
+        self.assertEqual(mod.get("format"), "txt")
+        self.assertIn("remediated_content", mod)
+        self.assertNotIn("fixed_html", mod)
+        self.assertNotIn("fixed_text", mod)
+        self.assertNotIn("[portal link]", mod["remediated_content"].lower())
+        self.assertNotIn("<script>", mod["remediated_content"].lower())
 
 
 

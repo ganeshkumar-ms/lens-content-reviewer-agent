@@ -209,7 +209,7 @@ def lambda_handler(event, context):
                     'isBase64Encoded': True,
                     'body': base64.b64encode(file_path.read_bytes()).decode('ascii'),
                 }
-            if file_path.suffix.lower() in ('.html', '.htm') and safe_stored.startswith('fixed_'):
+            if file_path.suffix.lower() in ('.html', '.htm') and ('_remediated' in safe_stored.lower() or safe_stored.startswith('fixed_')):
                 return {
                     'statusCode': 200,
                     'headers': {**CORS_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': 'sandbox'},
@@ -335,64 +335,63 @@ def lambda_handler(event, context):
             }
 
         mod_doc = result.get('modified_document')
-        if isinstance(mod_doc, dict) and (mod_doc.get('fixed_text') or mod_doc.get('fixed_html')):
+        rem_txt = result.get('remediated_document_text') or (mod_doc.get('remediated_content') if isinstance(mod_doc, dict) else '') or ''
+        if isinstance(mod_doc, dict) and rem_txt:
             try:
-                fixed_id = uuid.uuid4().hex[:8]
-                orig_ext = Path(file_name).suffix.lower() if file_name else '.txt'
+                rem_id = uuid.uuid4().hex[:8]
+                orig_ext = Path(file_name).suffix.lower() if file_name else (mod_doc.get('original_ext') or '.txt')
                 if not orig_ext:
                     orig_ext = '.txt'
-                orig_stem = _sanitize_filename(Path(file_name).stem if file_name else 'Fixed_Document')
-                fixed_txt = mod_doc.get('fixed_text') or ''
-                fixed_html = mod_doc.get('fixed_html') or ''
+                if orig_ext == '.doc':
+                    orig_ext = '.docx'
+                raw_stem = Path(file_name).stem if file_name else 'Document'
+                raw_stem = re.sub(r'_(?:Remediated|Fixed|Redesigned)$', '', raw_stem, flags=re.IGNORECASE).strip() or 'Document'
+                orig_stem = _sanitize_filename(raw_stem)
+                out_filename = f"{orig_stem}_Remediated{orig_ext}"
+                stored_dl = f"{rem_id}_{out_filename}"
 
-                # Always store HTML view for in-browser side viewer
-                stored_fixed_html = f"fixed_{fixed_id}_{orig_stem}.html"
-                html_bytes = fixed_html.encode('utf-8')
-                (TMP_UPLOADS / stored_fixed_html).write_bytes(html_bytes)
+                # Build ONLY the exact matching single format for download & viewer
+                design_profile = (doc_meta or {}).get('design_profile') if isinstance(doc_meta, dict) else None
+                plain_body = result.get('remediated_document_text') or rem_txt
+                if orig_ext == '.pdf':
+                    out_bytes = lens_export_service.build_formatted_pdf_bytes('', plain_body, design=design_profile)
+                    out_ctype = 'application/pdf'
+                elif orig_ext == '.docx':
+                    out_bytes = lens_export_service.build_formatted_docx_bytes('', plain_body, design=design_profile)
+                    out_ctype = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                elif orig_ext in ('.html', '.htm'):
+                    html_str = mod_doc.get('remediated_content') if '<html' in str(mod_doc.get('remediated_content', '')).lower() else lens_service.build_fixed_document_html(orig_stem, plain_body, len(result.get('issues') or []))
+                    out_bytes = html_str.encode('utf-8')
+                    out_ctype = 'text/html; charset=utf-8'
+                elif orig_ext == '.md':
+                    out_bytes = plain_body.encode('utf-8')
+                    out_ctype = 'text/markdown; charset=utf-8'
+                elif orig_ext == '.csv':
+                    out_bytes = lens_export_service._strip_md_inline(plain_body).encode('utf-8')
+                    out_ctype = 'text/csv; charset=utf-8'
+                elif orig_ext == '.rtf':
+                    rtf_str = mod_doc.get('remediated_content') if str(mod_doc.get('remediated_content', '')).startswith('{\\rtf') else lens_service._build_rtf_from_text(lens_export_service._strip_md_inline(plain_body))
+                    out_bytes = rtf_str.encode('utf-8')
+                    out_ctype = 'application/rtf'
+                else:
+                    out_bytes = lens_export_service._strip_md_inline(plain_body).encode('utf-8')
+                    out_ctype = 'text/plain; charset=utf-8'
+
+                (TMP_UPLOADS / stored_dl).write_bytes(out_bytes)
                 try:
-                    s3_client.put_object(Bucket=S3_BUCKET, Key=f'uploads/{stored_fixed_html}', Body=html_bytes, ContentType='text/html; charset=utf-8')
+                    s3_client.put_object(Bucket=S3_BUCKET, Key=f'uploads/{stored_dl}', Body=out_bytes, ContentType=out_ctype)
                 except Exception:
                     pass
 
-                # Build the exact matching format for download (PDF, DOCX, HTML, or TXT)
-                design_profile = (doc_meta or {}).get('design_profile') if isinstance(doc_meta, dict) else None
-                if orig_ext == '.pdf':
-                    out_filename = f"{orig_stem}_Fixed.pdf"
-                    stored_dl = f"fixed_{fixed_id}_{orig_stem}.pdf"
-                    out_bytes = lens_export_service.build_formatted_pdf_bytes('', fixed_txt, design=design_profile)
-                    out_ctype = 'application/pdf'
-                elif orig_ext in ('.docx', '.doc'):
-                    out_filename = f"{orig_stem}_Fixed.docx"
-                    stored_dl = f"fixed_{fixed_id}_{orig_stem}.docx"
-                    out_bytes = lens_export_service.build_formatted_docx_bytes('', fixed_txt, design=design_profile)
-                    out_ctype = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-                elif orig_ext in ('.html', '.htm'):
-                    out_filename = f"{orig_stem}_Fixed.html"
-                    stored_dl = stored_fixed_html
-                    out_bytes = html_bytes
-                    out_ctype = 'text/html; charset=utf-8'
-                else:
-                    out_filename = f"{orig_stem}_Fixed.txt"
-                    stored_dl = f"fixed_{fixed_id}_{orig_stem}.txt"
-                    out_bytes = lens_export_service._strip_md_inline(fixed_txt).encode('utf-8')
-                    out_ctype = 'text/plain; charset=utf-8'
-
-                if stored_dl != stored_fixed_html:
-                    (TMP_UPLOADS / stored_dl).write_bytes(out_bytes)
-                    try:
-                        s3_client.put_object(Bucket=S3_BUCKET, Key=f'uploads/{stored_dl}', Body=out_bytes, ContentType=out_ctype)
-                    except Exception:
-                        pass
-
                 q_dl = quote(stored_dl)
-                qh = quote(stored_fixed_html)
                 mod_doc['filename'] = out_filename
                 mod_doc['original_ext'] = orig_ext
+                mod_doc['format'] = orig_ext.lstrip('.')
                 mod_doc['stored_name'] = stored_dl
                 mod_doc['download_url'] = f'/api/document/{q_dl}'
-                mod_doc['view_url'] = f'/api/document/{q_dl}/view' if orig_ext == '.pdf' else f'/api/document/{qh}/view'
+                mod_doc['view_url'] = f'/api/document/{q_dl}/view'
             except Exception as ex:
-                print(f"Error saving fixed document in Lambda: {ex}")
+                print(f"Error saving remediated document in Lambda: {ex}")
 
         if doc_meta:
             result['document_metadata'] = doc_meta

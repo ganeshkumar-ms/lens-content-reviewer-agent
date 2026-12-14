@@ -168,6 +168,8 @@ function resolveSourceText(data, docMeta) {
     data?.original_text ||
     docMeta?.preview ||
     data?.document_metadata?.preview ||
+    data?.remediated_document_text ||
+    data?.modified_document?.remediated_content ||
     data?.modified_document?.fixed_text ||
     data?.fixed_document_text ||
     ''
@@ -449,7 +451,13 @@ function normalizeEnterpriseDimensions(rawDimensions, issues, overallScore) {
 }
 
 function synthesizeFixedText(data, docMeta, issues) {
-  const backendFixed = (data?.modified_document?.fixed_text || data?.fixed_document_text || '').trim()
+  const backendFixed = (
+    data?.remediated_document_text ||
+    (data?.modified_document?.format !== 'html' && data?.modified_document?.format !== 'htm' ? data?.modified_document?.remediated_content : '') ||
+    data?.modified_document?.fixed_text ||
+    data?.fixed_document_text ||
+    ''
+  ).trim()
   if (backendFixed) {
     return backendFixed.replace(/\(cid:127\)/g, '•')
   }
@@ -1128,17 +1136,29 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
     })
   }
 
-  const inputName = docMeta?.filename || ''
-  const origExt = (inputName.includes('.') ? '.' + inputName.split('.').pop().toLowerCase() : (modDoc.original_ext || '.txt'))
-  const baseStem = (docTitle || 'Remediated_Document').replace(/\.[^/.]+$/, '')
-  const fixedFilename = `${baseStem}_Fixed${origExt}`
+  const inputName = docMeta?.filename || modDoc.source_filename || ''
+  const rawExt = (inputName.includes('.') ? '.' + inputName.split('.').pop().toLowerCase() : (modDoc.original_ext || '.txt'))
+  const origExt = rawExt === '.doc' ? '.docx' : rawExt
+  const baseStem = (docTitle || 'Document')
+    .replace(/\.[^/.]+$/, '')
+    .replace(/_(?:Remediated|Fixed|Redesigned)$/i, '') || 'Document'
+  const remediatedFilename = `${baseStem}_Remediated${origExt}`
 
-  async function handleDownloadFixedSameFormat() {
-    // Prefer the server-generated design-matched file (exact input font, colors, page size, tables, no filename banner)
+  function buildClientRtf(txt) {
+    const escaped = String(txt || '')
+      .replace(/\\/g, '\\\\')
+      .replace(/\{/g, '\\{')
+      .replace(/\}/g, '\\}')
+    const paras = escaped.split(/\r?\n/).map(ln => `\\pard\\sa180 ${ln}\\par`).join('\n')
+    return `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\f0\\fs22\n${paras}\n}`
+  }
+
+  async function handleDownloadRemediatedSameFormat() {
+    // Prefer the server-generated exact matched-format file (PDF, DOCX, HTML, MD, CSV, RTF, or TXT)
     if (modDoc.download_url && modDoc.download_url.toLowerCase().includes(origExt)) {
       const a = document.createElement('a')
       a.href = absApiUrl(modDoc.download_url)
-      a.download = fixedFilename
+      a.download = remediatedFilename
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
@@ -1154,7 +1174,7 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
       const url = URL.createObjectURL(pdfBlob)
       const a = document.createElement('a')
       a.href = url
-      a.download = fixedFilename
+      a.download = remediatedFilename
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
@@ -1163,28 +1183,60 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
     }
 
     const isHtml = origExt === '.html' || origExt === '.htm'
-    const payload = isHtml ? (modDoc.fixed_html || synthesizeFixedHtml(docTitle, fixedText, dimensions)) : fixedText.replace(/\*\*/g, '')
-    const mime = isHtml ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8'
+    let payload
+    let mime = 'text/plain;charset=utf-8'
+    if (isHtml) {
+      payload = (modDoc.remediated_content && /<html/i.test(modDoc.remediated_content))
+        ? modDoc.remediated_content
+        : synthesizeFixedHtml(docTitle, fixedText, dimensions)
+      mime = 'text/html;charset=utf-8'
+    } else if (origExt === '.md') {
+      payload = fixedText
+      mime = 'text/markdown;charset=utf-8'
+    } else if (origExt === '.csv') {
+      payload = fixedText.replace(/\*\*/g, '')
+      mime = 'text/csv;charset=utf-8'
+    } else if (origExt === '.rtf') {
+      payload = (modDoc.remediated_content && String(modDoc.remediated_content).startsWith('{\\rtf'))
+        ? modDoc.remediated_content
+        : buildClientRtf(fixedText.replace(/\*\*/g, ''))
+      mime = 'application/rtf'
+    } else {
+      payload = fixedText.replace(/\*\*/g, '')
+      mime = 'text/plain;charset=utf-8'
+    }
     const blob = new Blob([payload], { type: mime })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = fixedFilename
+    a.download = remediatedFilename
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
   }
 
-  function handleOpenFixedInViewer() {
+  function handleOpenRemediatedInViewer() {
     if (!onOpenDocument) return
-    const htmlContent = modDoc.fixed_html || synthesizeFixedHtml(docTitle, fixedText, dimensions)
-    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' })
+    if (modDoc.view_url) {
+      onOpenDocument({
+        filename: remediatedFilename,
+        view_url: absApiUrl(modDoc.view_url),
+        url: modDoc.download_url ? absApiUrl(modDoc.download_url) : absApiUrl(modDoc.view_url),
+        preview: fixedText
+      })
+      return
+    }
+    const isHtml = origExt === '.html' || origExt === '.htm'
+    const fallbackContent = isHtml
+      ? ((modDoc.remediated_content && /<html/i.test(modDoc.remediated_content)) ? modDoc.remediated_content : synthesizeFixedHtml(docTitle, fixedText, dimensions))
+      : fixedText.replace(/\*\*/g, '')
+    const blob = new Blob([fallbackContent], { type: isHtml ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8' })
     const blobUrl = URL.createObjectURL(blob)
     onOpenDocument({
-      filename: fixedFilename,
-      view_url: modDoc.view_url ? absApiUrl(modDoc.view_url) : blobUrl,
-      url: modDoc.download_url ? absApiUrl(modDoc.download_url) : blobUrl,
+      filename: remediatedFilename,
+      view_url: blobUrl,
+      url: blobUrl,
       preview: fixedText
     })
   }
@@ -1207,17 +1259,17 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
             <div className="lensFixedDocTitleLeft">
               <span className="lensRagBadge rag-green">
                 <span className="lensRagDot" />
-                GREEN · FIXED DOCUMENT READY
+                GREEN · REMEDIATED DOCUMENT READY
               </span>
-              <h4>{fixedFilename}</h4>
+              <h4>{remediatedFilename}</h4>
             </div>
             <div className="lensFixedDocActions">
-              <button type="button" className="lensActionBtn primary" onClick={handleDownloadFixedSameFormat}>
+              <button type="button" className="lensActionBtn primary" onClick={handleDownloadRemediatedSameFormat}>
                 <DownloadIcon />
-                <span>Download Fixed ({origExt})</span>
+                <span>Download Remediated ({origExt})</span>
               </button>
               {onOpenDocument && (
-                <button type="button" className="lensActionBtn" onClick={handleOpenFixedInViewer}>
+                <button type="button" className="lensActionBtn" onClick={handleOpenRemediatedInViewer}>
                   <ExternalIcon />
                   <span>Open in Viewer</span>
                 </button>
@@ -1449,10 +1501,10 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
             <div className="lensModifyDecisionText">
               <div className="lensModifyTitleRow">
                 <FileIcon size={16} />
-                <b>Modify Document with All {issues.length} Changes?</b>
+                <b>Remediate Document with All {issues.length} Changes?</b>
               </div>
               <p>
-                Would you like LENS to automatically apply all {issues.length} changes listed above across all 10 governance dimensions and generate the fixed document for download?
+                Would you like LENS to automatically apply all {issues.length} changes listed above across all 10 governance dimensions and generate the remediated document ({origExt}) for download?
               </p>
             </div>
             <div className="lensModifyBtnGroup">
@@ -1462,7 +1514,7 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
                 onClick={() => setModifyDecision('yes')}
               >
                 <CheckIcon size={15} />
-                <span>Yes — Generate Fixed Document</span>
+                <span>Yes — Generate Remediated Document</span>
               </button>
               <button
                 type="button"
@@ -1484,7 +1536,7 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
               className="lensActionLinkBtn"
               onClick={() => setModifyDecision('yes')}
             >
-              Generate Fixed Document Anyway
+              Generate Remediated Document Anyway
             </button>
           </div>
         )}
@@ -1497,23 +1549,23 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
                   <span className="lensRagDot" />
                   GREEN · ALL {issues.length} CHANGES APPLIED
                 </span>
-                <h4>{fixedFilename}</h4>
+                <h4>{remediatedFilename}</h4>
               </div>
 
               <div className="lensFixedDocActions">
                 <button
                   type="button"
                   className="lensActionBtn primary"
-                  onClick={handleDownloadFixedSameFormat}
+                  onClick={handleDownloadRemediatedSameFormat}
                 >
                   <DownloadIcon />
-                  <span>Download Fixed ({origExt})</span>
+                  <span>Download Remediated ({origExt})</span>
                 </button>
                 {onOpenDocument && (
                   <button
                     type="button"
                     className="lensActionBtn"
-                    onClick={handleOpenFixedInViewer}
+                    onClick={handleOpenRemediatedInViewer}
                   >
                     <ExternalIcon />
                     <span>Open in Viewer</span>
@@ -1525,7 +1577,7 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
                   onClick={() => setShowCompare(!showCompare)}
                 >
                   <CompareIcon />
-                  <span>{showCompare ? 'Hide Compare' : 'Compare Original vs. Fixed'}</span>
+                  <span>{showCompare ? 'Hide Compare' : 'Compare Original vs. Remediated'}</span>
                 </button>
                 <button
                   type="button"
@@ -1543,7 +1595,7 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
                 <div className="lensDiffLegend">
                   <span className="lensDiffCount">{diffResult.changeCount} line change(s) highlighted</span>
                   <span className="lensDiffBadge del">Removed / Original</span>
-                  <span className="lensDiffBadge add">Added / Fixed</span>
+                  <span className="lensDiffBadge add">Added / Remediated</span>
                 </div>
                 <div className="lensCompareGrid">
                   <div className="lensCompareCol">
@@ -1572,7 +1624,7 @@ function _InnerLensResultCard({ data, docMeta, guardrails: propGuardrails, onOpe
                   </div>
                   <div className="lensCompareCol">
                     <div className="lensCompareColHead fixed">
-                      <span>MODIFIED &amp; FIXED DOCUMENT (RAG: GREEN)</span>
+                      <span>REMEDIATED DOCUMENT (RAG: GREEN)</span>
                     </div>
                     <div
                       ref={rightCompareRef}
